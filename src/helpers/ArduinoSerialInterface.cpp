@@ -5,16 +5,38 @@
 #define RECV_STATE_LEN1_FOUND  2
 #define RECV_STATE_LEN2_FOUND  3
 
+void ArduinoSerialInterface::updatePortState() {
+  if (_portOpenFn == nullptr) return;
+  bool open = _portOpenFn();
+  if (_portWasOpen && !open) {
+    // Host closed the USB CDC port or cable was unplugged
+    _hasActivity = false;
+    _state = RECV_STATE_IDLE;
+  }
+  _portWasOpen = open;
+}
+
 void ArduinoSerialInterface::enable() { 
   _isEnabled = true;
   _state = RECV_STATE_IDLE;
+  _hasActivity = false;
+  _portWasOpen = _portOpenFn != nullptr && _portOpenFn();
 }
 void ArduinoSerialInterface::disable() {
   _isEnabled = false;
+  _hasActivity = false;
+  _state = RECV_STATE_IDLE;
+}
+
+void ArduinoSerialInterface::loop() {
+  if (!_isEnabled) return;
+  updatePortState();
 }
 
 bool ArduinoSerialInterface::isConnected() const { 
-  return true;   // no way of knowing, so assume yes
+  if (!_isEnabled) return false;
+  if (_alwaysConnected) return true;
+  return _hasActivity;
 }
 
 bool ArduinoSerialInterface::isWriteBusy() const {
@@ -22,8 +44,8 @@ bool ArduinoSerialInterface::isWriteBusy() const {
 }
 
 size_t ArduinoSerialInterface::writeFrame(const uint8_t src[], size_t len) {
-  if (len > MAX_FRAME_SIZE) {
-    // frame is too big!
+  if (!_isEnabled || !isConnected() || _serial == nullptr || len == 0 || len > MAX_FRAME_SIZE) {
+    // interface inactive or frame is invalid
     return 0;
   }
 
@@ -37,6 +59,9 @@ size_t ArduinoSerialInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 size_t ArduinoSerialInterface::checkRecvFrame(uint8_t dest[]) {
+  if (!_isEnabled || _serial == nullptr) return 0;
+  updatePortState();
+
   while (_serial->available()) {
     int c = _serial->read();
     if (c < 0) break;
@@ -65,6 +90,10 @@ size_t ArduinoSerialInterface::checkRecvFrame(uint8_t dest[]) {
           if (_frame_len > MAX_FRAME_SIZE) _frame_len = MAX_FRAME_SIZE;    // truncate
           memcpy(dest, rx_buf, _frame_len);
           _state = RECV_STATE_IDLE;  // reset state, for next frame
+          _hasActivity = true;
+          if (_portOpenFn != nullptr) {
+            _portWasOpen = _portOpenFn();
+          }
           return _frame_len;
         }
     }

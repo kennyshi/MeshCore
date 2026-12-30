@@ -14,8 +14,16 @@ void SerialWifiInterface::enable() {
   clearBuffers();
 }
 
+void SerialWifiInterface::disconnectClient() {
+  deviceConnected = false;
+  client.stop();
+  clearBuffers();
+  resetReceivedFrameHeader();
+}
+
 void SerialWifiInterface::disable() {
   _isEnabled = false;
+  disconnectClient();
 }
 
 size_t SerialWifiInterface::writeFrame(const uint8_t src[], size_t len) {
@@ -25,7 +33,7 @@ size_t SerialWifiInterface::writeFrame(const uint8_t src[], size_t len) {
   }
 
   if (deviceConnected && len > 0) {
-    if (send_queue_len >= FRAME_QUEUE_SIZE) {
+    if (send_queue_len >= WIFI_FRAME_QUEUE_SIZE) {
       WIFI_DEBUG_PRINTLN("writeFrame(), send_queue is full!");
       return 0;
     }
@@ -40,7 +48,7 @@ size_t SerialWifiInterface::writeFrame(const uint8_t src[], size_t len) {
 }
 
 bool SerialWifiInterface::isWriteBusy() const {
-  return false;
+  return deviceConnected && send_queue_len >= (WIFI_FRAME_QUEUE_SIZE * 2 / 3);
 }
 
 bool SerialWifiInterface::hasReceivedFrameHeader() {
@@ -52,20 +60,19 @@ void SerialWifiInterface::resetReceivedFrameHeader() {
   received_frame_header.length = 0;
 }
 
-size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
+void SerialWifiInterface::serviceConnectionAndTx() {
+  if (!_isEnabled) return;
+
   // check if new client connected
   auto newClient = server.available();
   if (newClient) {
 
     // disconnect existing client
-    deviceConnected = false;
-    client.stop();
+    disconnectClient();
 
     // switch active connection to new client
     client = newClient;
-
-    // forget received frame header
-    resetReceivedFrameHeader();
+    client.setNoDelay(true);
     
   }
 
@@ -76,29 +83,41 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
     }
   } else {
     if (deviceConnected) {
-      deviceConnected = false;
+      disconnectClient();
       WIFI_DEBUG_PRINTLN("Disconnected");
     }
   }
 
+  if (deviceConnected && send_queue_len > 0) {
+    _last_write = millis();
+    int len = send_queue[0].len;
+
+    uint8_t pkt[3+len]; // use same header as serial interface so client can delimit frames
+    pkt[0] = '>';
+    pkt[1] = (len & 0xFF);  // LSB
+    pkt[2] = (len >> 8);    // MSB
+    memcpy(&pkt[3], send_queue[0].buf, send_queue[0].len);
+    size_t written = client.write(pkt, 3 + len);
+    if (written != (size_t)(3 + len)) {
+      WIFI_DEBUG_PRINTLN("TCP write failed (%u/%d), closing client", (unsigned)written, 3 + len);
+      disconnectClient();
+      return;
+    }
+    send_queue_len--;
+    for (int i = 0; i < send_queue_len; i++) {   // delete top item from queue
+      send_queue[i] = send_queue[i + 1];
+    }
+  }
+}
+
+void SerialWifiInterface::loop() {
+  serviceConnectionAndTx();
+}
+
+size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
+  serviceConnectionAndTx();
+
   if (deviceConnected) {
-    if (send_queue_len > 0) {   // first, check send queue
-      
-      _last_write = millis();
-      int len = send_queue[0].len;
-
-      uint8_t pkt[3+len]; // use same header as serial interface so client can delimit frames
-      pkt[0] = '>';
-      pkt[1] = (len & 0xFF);  // LSB
-      pkt[2] = (len >> 8);    // MSB
-      memcpy(&pkt[3], send_queue[0].buf, send_queue[0].len);
-      client.write(pkt, 3 + len);
-      send_queue_len--;
-      for (int i = 0; i < send_queue_len; i++) {   // delete top item from queue
-        send_queue[i] = send_queue[i + 1];
-      }
-    } else {
-
       // check if we are waiting for a frame header
       if(!hasReceivedFrameHeader()){
 
@@ -133,6 +152,7 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
           while(frame_length > 0){
             uint8_t skip[1];
             int skipped = client.read(skip, 1);
+            if (skipped <= 0) break;
             frame_length -= skipped;
           }
           resetReceivedFrameHeader();
@@ -146,6 +166,7 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
           while(frame_length > 0){
             uint8_t skip[1];
             int skipped = client.read(skip, 1);
+            if (skipped <= 0) break;
             frame_length -= skipped;
           }
           resetReceivedFrameHeader();
@@ -160,8 +181,6 @@ size_t SerialWifiInterface::checkRecvFrame(uint8_t dest[]) {
         return frame_length;
 
       }
-      
-    }
   }
 
   return 0;

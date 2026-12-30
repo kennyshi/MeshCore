@@ -299,7 +299,9 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
   return 0;
 }
 
-size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
+void SerialBLEInterface::serviceTxAndState() {
+  if (!_isEnabled) return;
+
   if (send_queue_len > 0) {
     if (!isConnected()) {
       BLE_DEBUG_PRINTLN("writeBytes: connection invalid, clearing send queue");
@@ -333,17 +335,7 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
       }
     }
   }
-  
-  if (recv_queue_len > 0) {
-    size_t len = recv_queue[0].len;
-    memcpy(dest, recv_queue[0].buf, len);
-    
-    BLE_DEBUG_PRINTLN("readBytes: sz=%u, hdr=%u", (unsigned)len, (unsigned)dest[0]);
-    
-    shiftRecvQueueLeft();
-    return len;
-  }
-  
+
   // Advertising watchdog: periodically check if advertising is running, restart if not
   // Only run when truly disconnected (no connection handle), not during connection establishment
   unsigned long now = millis();
@@ -356,6 +348,24 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
         Bluefruit.Advertising.start(0);
       }
     }
+  }
+}
+
+void SerialBLEInterface::loop() {
+  serviceTxAndState();
+}
+
+size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
+  serviceTxAndState();
+
+  if (recv_queue_len > 0) {
+    size_t len = recv_queue[0].len;
+    memcpy(dest, recv_queue[0].buf, len);
+    
+    BLE_DEBUG_PRINTLN("readBytes: sz=%u, hdr=%u", (unsigned)len, (unsigned)dest[0]);
+    
+    shiftRecvQueueLeft();
+    return len;
   }
   
   return 0;

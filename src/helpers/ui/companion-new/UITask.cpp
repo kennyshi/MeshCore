@@ -485,10 +485,20 @@ public:
       display.print(tmp);
 #ifdef BLE_PIN_CODE
     } else if (_page == HomePage::BLUETOOTH) {
+      bool ble_on = _task->isBluetoothEnabled();
+      uint32_t ble_pin = _task->getBLEPin();
       display.setColor(UIColor::corp_blue);
-      display.drawXbm((display.width() - 32) / 2, 18,
-          _task->isBluetoothEnabled() ? bluetooth_on : bluetooth_off,
-          32, 32);
+      if (ble_on && ble_pin != 0) {
+        display.drawXbm(12, 18, bluetooth_on, 32, 32);
+        display.setColor(UIColor::warning_txt);
+        display.setTextSize(1);
+        snprintf(tmp, sizeof(tmp), "Pin:%06lu", (unsigned long)ble_pin);
+        display.drawTextLeftAlign(50, 30, tmp);
+      } else {
+        display.drawXbm((display.width() - 32) / 2, 18,
+            ble_on ? bluetooth_on : bluetooth_off,
+            32, 32);
+      }
       display.setColor(UIColor::secondary_txt);
       display.setTextSize(1);
       display.drawTextCentered(display.width() / 2, 64 - 11, "toggle: " PRESS_LABEL);

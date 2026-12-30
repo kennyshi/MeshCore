@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>MeshCore</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--panel2:#1c2330;--border:#2b3444;--txt:#e6edf3;--mut:#8b949e;--acc:#3b82f6;--acc2:#2563eb;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--me:#1d4ed8;--them:#1f2937}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--txt);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+.app{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--border);min-height:48px}
+.menu-btn{display:none;background:none;border:1px solid var(--border);border-radius:6px;padding:4px 9px;cursor:pointer}
+.brand{font-weight:700;font-size:15px;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--err);flex:none}
+.dot.ok{background:var(--ok)}.dot.wait{background:var(--warn)}
+.meta{font-size:12px;color:var(--mut);margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.btn{background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
+.btn:hover{border-color:var(--acc)}.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn.pri:hover{background:var(--acc2)}
+.btn.dan{border-color:#7f1d1d;color:#fca5a5}.btn.dan:hover{background:#7f1d1d;color:#fff}
+.main{display:flex;flex:1;min-height:0;position:relative}
+aside{width:280px;max-width:85vw;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0;flex:none}
+.tabs{display:flex;border-bottom:1px solid var(--border)}
+.tab{flex:1;padding:9px 8px;text-align:center;cursor:pointer;font-weight:600;font-size:13px;color:var(--mut);border-bottom:2px solid transparent;background:none;border-top:0;border-left:0;border-right:0}
+.tab.act{color:var(--txt);border-bottom-color:var(--acc)}
+.side-bar{padding:8px;border-bottom:1px solid var(--border);display:flex;gap:6px}
+.side-bar input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:5px 8px;font-size:13px}
+.list{flex:1;overflow-y:auto;padding:4px}
+.item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;cursor:pointer;margin-bottom:2px}
+.item:hover{background:var(--panel2)}.item.act{background:#1e3a5f}
+.av{width:34px;height:34px;border-radius:50%;background:var(--panel2);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none;color:#93c5fd}
+.it-body{flex:1;min-width:0}
+.it-top{display:flex;align-items:center;gap:6px}
+.it-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.it-sub{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:10px;padding:1px 5px;border-radius:4px;background:var(--bg);border:1px solid var(--border);color:var(--mut);flex:none}
+.badge{background:var(--acc);color:#fff;font-size:11px;font-weight:700;padding:1px 6px;border-radius:10px;flex:none}
+.chat{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.chat-hdr{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--border);min-height:52px}
+.chat-title{flex:1;min-width:0}
+.chat-title h2{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-title div{font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msgs{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.empty{margin:auto;color:var(--mut);text-align:center;padding:24px;max-width:320px}
+.msg{max-width:78%;padding:8px 11px;border-radius:12px;background:var(--them);align-self:flex-start;word-wrap:break-word;white-space:pre-wrap}
+.msg.me{background:var(--me);align-self:flex-end}
+.msg-snd{font-size:11px;font-weight:700;color:#93c5fd;margin-bottom:2px}
+.msg-meta{font-size:10px;color:rgba(255,255,255,.6);margin-top:4px;display:flex;gap:8px;justify-content:flex-end;align-items:center}
+.ack-ok{color:#86efac}
+.comp{display:flex;gap:8px;padding:10px 12px;background:var(--panel);border-top:1px solid var(--border);align-items:center}
+.comp input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:14px}
+.comp input:focus{outline:none;border-color:var(--acc)}
+.cnt{font-size:11px;color:var(--mut);min-width:34px;text-align:right}
+.toast{position:fixed;bottom:68px;right:16px;background:var(--panel2);border:1px solid var(--border);padding:8px 12px;border-radius:8px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:30}
+.toast.show{opacity:1}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;align-items:center;justify-content:center;z-index:40;padding:16px}
+.modal-bg.open{display:flex}
+.modal{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px;width:100%;max-width:380px;display:flex;flex-direction:column;gap:10px}
+.modal h3{font-size:15px}
+.modal label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:4px}
+.modal input{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:7px 9px}
+.modal .row{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}
+.hint{font-size:11px;color:var(--mut)}
+@media(max-width:720px){
+  .menu-btn{display:inline-block}
+  aside{position:absolute;top:0;bottom:0;left:0;z-index:20;transform:translateX(-100%);transition:transform .2s;box-shadow:4px 0 20px rgba(0,0,0,.5)}
+  aside.open{transform:translateX(0)}
+  .msg{max-width:88%}
+  .hide-sm{display:none}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <button class="menu-btn" id="menuBtn">&#9776;</button>
+    <div class="brand"><span class="dot wait" id="dot"></span><span id="nodeName">MeshCore</span></div>
+    <div class="meta">
+      <span id="batt" class="hide-sm"></span>
+      <span id="radioInfo" class="hide-sm"></span>
+      <button class="btn" id="advBtn" title="Send Flood Advert">Advert</button>
+      <button class="btn" id="syncBtn" title="Refresh Contacts & Channels">Sync</button>
+    </div>
+  </header>
+  <div class="main">
+    <aside id="sidebar">
+      <div class="tabs">
+        <button class="tab act" id="tabCh">Channels <span id="chCount"></span></button>
+        <button class="tab" id="tabCt">Contacts <span id="ctCount"></span></button>
+      </div>
+      <div class="side-bar">
+        <input id="search" placeholder="Filter...">
+        <button class="btn pri" id="addChBtn">+ Ch</button>
+      </div>
+      <div class="list" id="list"></div>
+    </aside>
+    <section class="chat">
+      <div class="chat-hdr" id="chatHdr">
+        <div class="chat-title"><h2 id="chatName">Select a channel or contact</h2><div id="chatSub">Connecting to node...</div></div>
+        <div id="chatActions" style="display:flex;gap:6px"></div>
+      </div>
+      <div class="msgs" id="msgs"><div class="empty">Connecting to MeshCore node...</div></div>
+      <form class="comp" id="compForm">
+        <input id="msgIn" placeholder="Type a message..." autocomplete="off" disabled>
+        <span class="cnt" id="byteCnt"></span>
+        <button class="btn pri" type="submit" id="sendBtn" disabled>Send</button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<div class="modal-bg" id="chModal">
+  <div class="modal">
+    <h3>Add / Update Channel</h3>
+    <label>Channel Name (start with # for public hashtag channel)
+      <input id="chNameIn" maxlength="31" placeholder="#general or MyPrivate">
+    </label>
+    <label>16-byte Secret Key (32 hex chars, auto-filled for #hashtag)
+      <div style="display:flex;gap:6px">
+        <input id="chKeyIn" maxlength="32" placeholder="32 hex chars" style="flex:1;font-family:monospace">
+        <button class="btn" type="button" id="randKeyBtn">Random</button>
+      </div>
+    </label>
+    <div class="hint" id="chHint">Hashtag channels (#name) automatically derive their key from SHA-256(name).</div>
+    <div class="row">
+      <button class="btn" type="button" id="chCancel">Cancel</button>
+      <button class="btn pri" type="button" id="chSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const C = {
+    APP_START:1, SEND_TXT:2, SEND_CH_TXT:3, GET_CONTACTS:4, SET_TIME:6,
+    SEND_ADVERT:7, RESET_PATH:13, REMOVE_CONTACT:15, GET_BATT:20,
+    DEVICE_QUERY:22, SYNC_NEXT_MSG:10, GET_CHANNEL:31, SET_CHANNEL:32
+  };
+  const R = {
+    OK:0, ERR:1, CONTACTS_START:2, CONTACT:3, END_CONTACTS:4, SELF_INFO:5,
+    SENT:6, MSG_V1:7, CH_MSG_V1:8, NO_MORE_MSGS:10, BATT:12, DEV_INFO:13,
+    MSG_V3:16, CH_MSG_V3:17, CH_INFO:18
+  };
+  const P = {
+    ADVERT:0x80, PATH_UPD:0x81, SEND_CONF:0x82, MSG_WAIT:0x83, NEW_ADVERT:0x8A
+  };
+  const TYPES = {1:'Chat',2:'Repeater',3:'Room',4:'Sensor'};
+  const td = new TextDecoder(), te = new TextEncoder();
+
+  // Pure-JS SHA-256 (works over plain HTTP without crypto.subtle)
+  function sha256(bytes){
+    const K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    const H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const l=bytes.length, bl=l*8, pad=((l+9+63)&~63);
+    const m=new Uint8Array(pad); m.set(bytes); m[l]=0x80;
+    const dv=new DataView(m.buffer); dv.setUint32(pad-4,bl,false);
+    const W=new Int32Array(64);
+    const r=(x,n)=>(x>>>n)|(x<<(32-n));
+    for(let o=0;o<pad;o+=64){
+      for(let i=0;i<16;i++) W[i]=dv.getInt32(o+i*4,false);
+      for(let i=16;i<64;i++){
+        const s0=r(W[i-15],7)^r(W[i-15],18)^(W[i-15]>>>3);
+        const s1=r(W[i-2],17)^r(W[i-2],19)^(W[i-2]>>>10);
+        W[i]=(W[i-16]+s0+W[i-7]+s1)|0;
+      }
+      let [a,b,c,d,e,f,g,h]=H;
+      for(let i=0;i<64;i++){
+        const S1=r(e,6)^r(e,11)^r(e,25), ch=(e&f)^(~e&g), t1=(h+S1+ch+K[i]+W[i])|0;
+        const S0=r(a,2)^r(a,13)^r(a,22), maj=(a&b)^(a&c)^(b&c), t2=(S0+maj)|0;
+        h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;
+      }
+      H[0]=(H[0]+a)|0;H[1]=(H[1]+b)|0;H[2]=(H[2]+c)|0;H[3]=(H[3]+d)|0;
+      H[4]=(H[4]+e)|0;H[5]=(H[5]+f)|0;H[6]=(H[6]+g)|0;H[7]=(H[7]+h)|0;
+    }
+    const out=new Uint8Array(32), od=new DataView(out.buffer);
+    for(let i=0;i<8;i++) od.setInt32(i*4,H[i],false);
+    return out;
+  }
+
+  const toHex = u8 => Array.from(u8, b => b.toString(16).padStart(2,'0')).join('');
+  const fromHex = s => {
+    const a = new Uint8Array(s.length/2);
+    for(let i=0;i<a.length;i++) a[i]=parseInt(s.substr(i*2,2),16);
+    return a;
+  };
+  const cstr = (u8, off, max) => {
+    let end = off;
+    while(end < Math.min(u8.length, off+max) && u8[end] !== 0) end++;
+    return td.decode(u8.subarray(off, end));
+  };
+  const u32le = (u8, o) => (u8[o]|(u8[o+1]<<8)|(u8[o+2]<<16)|(u8[o+3]<<24))>>>0;
+  const u16le = (u8, o) => u8[o]|(u8[o+1]<<8);
+  const putU32 = (u8, o, v) => { u8[o]=v&255; u8[o+1]=(v>>>8)&255; u8[o+2]=(v>>>16)&255; u8[o+3]=(v>>>24)&255; };
+  const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmtTime = ts => {
+    if(!ts) return '';
+    const d = new Date(ts*1000);
+    return d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  };
+
+  const st = {
+    ws: null, connected: false, selfKey: '', nodeName: 'MeshCore',
+    maxChannels: 8, tab: 'ch', active: null, // {kind:'ch'|'ct', id: number|string}
+    contacts: new Map(), // pubHex -> contact
+    channels: new Map(), // idx -> {idx, name, secretHex}
+    messages: {},        // key ('ch:0' | 'ct:<12hex>') -> [...]
+    unread: {},          // key -> count
+    pendingAck: new Map(), // ackU32 -> msgObj
+    queue: [], busy: false, curReq: null, syncingMsgs: false
+  };
+
+  const $ = id => document.getElementById(id);
+  let toastT;
+  function toast(msg){
+    const el=$('toast'); el.textContent=msg; el.classList.add('show');
+    clearTimeout(toastT); toastT=setTimeout(()=>el.classList.remove('show'), 2500);
+  }
+
+  function storageKey(){ return st.selfKey ? 'mc_msgs_' + st.selfKey.slice(0,12) : null; }
+  function loadHistory(){
+    const k = storageKey(); if(!k) return;
+    try{ st.messages = JSON.parse(localStorage.getItem(k) || '{}'); }catch(e){ st.messages = {}; }
+  }
+  function saveHistory(){
+    const k = storageKey(); if(!k) return;
+    try{
+      // cap to 150 messages per conversation
+      for(const id in st.messages){
+        if(st.messages[id].length > 150) st.messages[id] = st.messages[id].slice(-150);
+      }
+      localStorage.setItem(k, JSON.stringify(st.messages));
+    }catch(e){}
+  }
+
+  function addMsg(key, msg){
+    if(!st.messages[key]) st.messages[key] = [];
+    st.messages[key].push(msg);
+    saveHistory();
+    const isAct = st.active && (st.active.kind+':'+st.active.id) === key;
+    if(isAct){
+      renderMessages();
+    } else if(!msg.me){
+      st.unread[key] = (st.unread[key]||0) + 1;
+      renderList();
+    }
+  }
+
+  function sendCmd(frame, expectCodes, timeoutMs=4000){
+    return new Promise((resolve, reject) => {
+      st.queue.push({frame, expectCodes, timeoutMs, resolve, reject, frames:[]});
+      pumpQueue();
+    });
+  }
+
+  function pumpQueue(){
+    if(st.busy || !st.connected || !st.queue.length) return;
+    st.busy = true;
+    const req = st.queue.shift();
+    st.curReq = req;
+    req.timer = setTimeout(() => {
+      if(st.curReq === req){
+        st.curReq = null; st.busy = false;
+        req.reject(new Error('timeout'));
+        if(st.ws && st.ws.readyState === WebSocket.OPEN) st.ws.close();
+      }
+    }, req.timeoutMs);
+    st.ws.send(req.frame);
+  }
+
+  function finishReq(val){
+    const req = st.curReq;
+    if(!req) return;
+    clearTimeout(req.timer);
+    st.curReq = null; st.busy = false;
+    req.resolve(val);
+    pumpQueue();
+  }
+
+  function parseContact(u8){
+    const pub = toHex(u8.subarray(1,33));
+    return {
+      pub, prefix: pub.slice(0,12),
+      type: u8[33], flags: u8[34], pathLen: u8[35],
+      name: cstr(u8, 100, 32) || pub.slice(0,8),
+      lastAdvert: u32le(u8, 132), lastmod: u32le(u8, 144)
+    };
+  }
+
+  function handleIncomingMsg(u8){
+    const code = u8[0];
+    const v3 = (code === R.MSG_V3 || code === R.CH_MSG_V3);
+    const snr = v3 ? (((u8[1]<<24)>>24)/4) : null;
+    const o = v3 ? 4 : 1;
+    if(code === R.MSG_V3 || code === R.MSG_V1){
+      const prefix = toHex(u8.subarray(o, o+6));
+      const pathLen = u8[o+6];
+      const txtType = u8[o+7];
+      const ts = u32le(u8, o+8);
+      const txtOff = o + 12 + (txtType === 2 ? 4 : 0);
+      const text = td.decode(u8.subarray(txtOff));
+      addMsg('ct:'+prefix, {me:false, text, ts, snr, pathLen});
+    } else if(code === R.CH_MSG_V3 || code === R.CH_MSG_V1){
+      const chIdx = u8[o];
+      const pathLen = u8[o+1];
+      const ts = u32le(u8, o+3);
+      const raw = td.decode(u8.subarray(o+7));
+      const sep = raw.indexOf(': ');
+      const sender = sep > 0 && sep < 34 ? raw.slice(0, sep) : '';
+      const text = sep > 0 && sep < 34 ? raw.slice(sep+2) : raw;
+      addMsg('ch:'+chIdx, {me:false, sender, text, ts, snr, pathLen});
+    }
+  }
+
+  function handleFrame(u8){
+    if(!u8.length) return;
+    const code = u8[0];
+
+    // Push notifications (>= 0x80)
+    if(code >= 0x80){
+      if(code === P.MSG_WAIT){
+        syncMessages();
+      } else if(code === P.NEW_ADVERT && u8.length >= 148){
+        const c = parseContact(u8);
+        st.contacts.set(c.pub, c);
+        renderList();
+        toast('New contact: ' + c.name);
+      } else if((code === P.ADVERT || code === P.PATH_UPD) && u8.length >= 33){
+        refreshContacts();
+      } else if(code === P.SEND_CONF && u8.length >= 9){
+        const ack = u32le(u8, 1), rtt = u32le(u8, 5);
+        const m = st.pendingAck.get(ack);
+        if(m){
+          m.ack = true; m.rtt = rtt;
+          st.pendingAck.delete(ack);
+          saveHistory(); renderMessages();
+        }
+      }
+      return;
+    }
+
+    const req = st.curReq;
+    if(!req) return;
+
+    // Multi-frame contacts response
+    if(req.expectCodes === 'CONTACTS'){
+      if(code === R.CONTACTS_START) return;
+      if(code === R.CONTACT && u8.length >= 148){
+        req.frames.push(parseContact(u8));
+        clearTimeout(req.timer);
+        req.timer = setTimeout(() => { if(st.curReq===req){ st.curReq=null; st.busy=false; req.reject(new Error('timeout')); pumpQueue(); } }, req.timeoutMs);
+        return;
+      }
+      if(code === R.END_CONTACTS || code === R.ERR){
+        finishReq(req.frames);
+        return;
+      }
+    }
+
+    if(Array.isArray(req.expectCodes) && req.expectCodes.includes(code)){
+      finishReq(u8);
+    }
+  }
+
+  async function syncMessages(){
+    if(st.syncingMsgs || !st.connected) return;
+    st.syncingMsgs = true;
+    try{
+      for(let i=0;i<64;i++){
+        const res = await sendCmd(new Uint8Array([C.SYNC_NEXT_MSG]), [R.MSG_V3, R.CH_MSG_V3, R.MSG_V1, R.CH_MSG_V1, R.NO_MORE_MSGS, R.ERR]);
+        if(res[0] === R.NO_MORE_MSGS || res[0] === R.ERR) break;
+        handleIncomingMsg(res);
+      }
+    }catch(e){}
+    st.syncingMsgs = false;
+  }
+
+  async function refreshContacts(){
+    try{
+      const list = await sendCmd(new Uint8Array([C.GET_CONTACTS]), 'CONTACTS', 6000);
+      st.contacts.clear();
+      for(const c of list) st.contacts.set(c.pub, c);
+      renderList();
+      if(st.active && st.active.kind === 'ct') renderChatHeader();
+    }catch(e){}
+  }
+
+  async function refreshChannels(){
+    st.channels.clear();
+    const max = Math.min(st.maxChannels || 8, 40);
+    for(let i=0;i<max;i++){
+      try{
+        const res = await sendCmd(new Uint8Array([C.GET_CHANNEL, i]), [R.CH_INFO, R.ERR], 2000);
+        if(res[0] === R.CH_INFO && res.length >= 50){
+          const name = cstr(res, 2, 32);
+          const secretHex = toHex(res.subarray(34, 50));
+          if(name) st.channels.set(i, {idx:i, name, secretHex});
+        }
+      }catch(e){ break; }
+    }
+    renderList();
+    if(!st.active && st.channels.has(0)) selectChat('ch', 0);
+    else if(st.active && st.active.kind === 'ch') renderChatHeader();
+  }
+
+  async function refreshBattery(){
+    try{
+      const r = await sendCmd(new Uint8Array([C.GET_BATT]), [R.BATT, R.ERR]);
+      if(r[0] === R.BATT && r.length >= 3){
+        const mv = u16le(r, 1);
+        $('batt').textContent = mv ? (mv/1000).toFixed(2)+'V' : '';
+      }
+    }catch(e){}
+  }
+
+  async function initSession(){
+    try{
+      const dev = await sendCmd(new Uint8Array([C.DEVICE_QUERY, 3]), [R.DEV_INFO, R.ERR]);
+      if(dev[0] === R.DEV_INFO && dev.length >= 4){
+        st.maxChannels = dev[3] || 8;
+      }
+      const appName = te.encode('MeshCoreWeb');
+      const start = new Uint8Array(8 + appName.length);
+      start[0] = C.APP_START; start[1] = 3;
+      start.set(appName, 8);
+      const self = await sendCmd(start, [R.SELF_INFO, R.ERR]);
+      if(self[0] === R.SELF_INFO && self.length >= 58){
+        st.selfKey = toHex(self.subarray(4, 36));
+        st.nodeName = td.decode(self.subarray(58)).replace(/\0+$/,'') || 'MeshCore';
+        const freq = (u32le(self, 48)/1000).toFixed(3);
+        const bw = (u32le(self, 52)/1000).toFixed(1);
+        $('nodeName').textContent = st.nodeName;
+        $('radioInfo').textContent = `${freq} MHz / BW ${bw} / SF${self[56]}`;
+        document.title = st.nodeName + ' - MeshCore';
+        loadHistory();
+      }
+      const tm = new Uint8Array(5);
+      tm[0] = C.SET_TIME; putU32(tm, 1, Math.floor(Date.now()/1000));
+      await sendCmd(tm, [R.OK, R.ERR]);
+      await refreshBattery();
+      await refreshChannels();
+      await refreshContacts();
+      await syncMessages();
+      renderMessages();
+    }catch(e){
+      toast('Init error: ' + e.message);
+    }
+  }
+
+  function connect(){
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.binaryType = 'arraybuffer';
+    st.ws = ws;
+    $('dot').className = 'dot wait';
+    ws.onopen = () => {
+      st.connected = true;
+      $('dot').className = 'dot ok';
+      initSession();
+    };
+    ws.onmessage = ev => {
+      if(ev.data instanceof ArrayBuffer) handleFrame(new Uint8Array(ev.data));
+    };
+    ws.onclose = () => {
+      st.connected = false;
+      $('dot').className = 'dot';
+      if(st.curReq){ clearTimeout(st.curReq.timer); st.curReq.reject(new Error('closed')); st.curReq=null; }
+      st.busy = false; st.queue = [];
+      setTimeout(connect, 2500);
+    };
+    ws.onerror = () => ws.close();
+  }
+
+  function selectChat(kind, id){
+    st.active = {kind, id};
+    delete st.unread[kind+':'+id];
+    $('sidebar').classList.remove('open');
+    $('msgIn').disabled = false;
+    $('sendBtn').disabled = false;
+    renderList();
+    renderChatHeader();
+    renderMessages();
+    $('msgIn').focus();
+  }
+
+  function findContactByPrefix(prefix){
+    for(const c of st.contacts.values()) if(c.prefix === prefix) return c;
+    return null;
+  }
+
+  function renderList(){
+    const q = $('search').value.trim().toLowerCase();
+    $('chCount').textContent = `(${st.channels.size})`;
+    $('ctCount').textContent = `(${st.contacts.size})`;
+    $('addChBtn').style.display = st.tab === 'ch' ? '' : 'none';
+    const el = $('list'); el.innerHTML = '';
+
+    if(st.tab === 'ch'){
+      const arr = [...st.channels.values()].sort((a,b) => a.idx - b.idx);
+      for(const ch of arr){
+        if(q && !ch.name.toLowerCase().includes(q)) continue;
+        const key = 'ch:' + ch.idx;
+        const act = st.active && st.active.kind==='ch' && st.active.id===ch.idx;
+        const un = st.unread[key] || 0;
+        const div = document.createElement('div');
+        div.className = 'item' + (act ? ' act' : '');
+        div.innerHTML = `<div class="av">#</div><div class="it-body"><div class="it-top"><span class="it-name">${esc(ch.name)}</span><span class="tag">ch ${ch.idx}</span>${un?`<span class="badge">${un}</span>`:''}</div><div class="it-sub">${ch.secretHex.slice(0,12)}...</div></div>`;
+        div.onclick = () => selectChat('ch', ch.idx);
+        el.appendChild(div);
+      }
+    } else {
+      const arr = [...st.contacts.values()].sort((a,b) => {
+        const ua = st.unread['ct:'+a.prefix]||0, ub = st.unread['ct:'+b.prefix]||0;
+        if(ua !== ub) return ub - ua;
+        return (b.lastAdvert||0) - (a.lastAdvert||0);
+      });
+      for(const c of arr){
+        if(q && !c.name.toLowerCase().includes(q) && !c.pub.includes(q)) continue;
+        const key = 'ct:' + c.prefix;
+        const act = st.active && st.active.kind==='ct' && st.active.id===c.prefix;
+        const un = st.unread[key] || 0;
+        const hops = c.pathLen === 0xFF ? 'Flood' : (c.pathLen & 63) + 'h';
+        const div = document.createElement('div');
+        div.className = 'item' + (act ? ' act' : '');
+        div.innerHTML = `<div class="av">${esc((c.name||'?')[0].toUpperCase())}</div><div class="it-body"><div class="it-top"><span class="it-name">${esc(c.name)}</span><span class="tag">${TYPES[c.type]||'Node'}</span>${un?`<span class="badge">${un}</span>`:''}</div><div class="it-sub">${c.prefix} &middot; ${hops}</div></div>`;
+        div.onclick = () => selectChat('ct', c.prefix);
+        el.appendChild(div);
+      }
+      if(!el.children.length) el.innerHTML = '<div class="empty">No contacts yet</div>';
+    }
+  }
+
+  function renderChatHeader(){
+    const act = $('chatActions'); act.innerHTML = '';
+    if(!st.active){
+      $('chatName').textContent = 'Select a channel or contact';
+      $('chatSub').textContent = st.connected ? 'Ready' : 'Connecting...';
+      return;
+    }
+    if(st.active.kind === 'ch'){
+      const ch = st.channels.get(st.active.id);
+      $('chatName').textContent = ch ? ch.name : ('Channel ' + st.active.id);
+      $('chatSub').textContent = ch ? `Channel #${ch.idx} \u00b7 Key: ${ch.secretHex}` : '';
+      if(ch && ch.idx > 0){
+        const b = document.createElement('button');
+        b.className = 'btn dan'; b.textContent = 'Leave';
+        b.onclick = async () => {
+          if(!confirm(`Remove channel "${ch.name}"?`)) return;
+          const f = new Uint8Array(50);
+          f[0] = C.SET_CHANNEL; f[1] = ch.idx;
+          await sendCmd(f, [R.OK, R.ERR]);
+          st.active = null;
+          await refreshChannels();
+          renderChatHeader(); renderMessages();
+          toast('Channel removed');
+        };
+        act.appendChild(b);
+      }
+    } else {
+      const c = findContactByPrefix(st.active.id);
+      $('chatName').textContent = c ? c.name : st.active.id;
+      const hops = c ? (c.pathLen === 0xFF ? 'Flood' : (c.pathLen & 63) + ' hops') : '';
+      $('chatSub').textContent = c ? `${TYPES[c.type]||'Node'} \u00b7 ${c.pub.slice(0,16)}... \u00b7 ${hops}` : '';
+      if(c){
+        const rp = document.createElement('button');
+        rp.className = 'btn'; rp.textContent = 'Reset Path';
+        rp.onclick = async () => {
+          const f = new Uint8Array(33); f[0] = C.RESET_PATH; f.set(fromHex(c.pub), 1);
+          const r = await sendCmd(f, [R.OK, R.ERR]);
+          if(r[0]===R.OK){ toast('Path reset'); refreshContacts(); }
+        };
+        const rm = document.createElement('button');
+        rm.className = 'btn dan'; rm.textContent = 'Remove';
+        rm.onclick = async () => {
+          if(!confirm(`Remove contact "${c.name}"?`)) return;
+          const f = new Uint8Array(33); f[0] = C.REMOVE_CONTACT; f.set(fromHex(c.pub), 1);
+          const r = await sendCmd(f, [R.OK, R.ERR]);
+          if(r[0]===R.OK){
+            st.active = null;
+            await refreshContacts();
+            renderChatHeader(); renderMessages();
+            toast('Contact removed');
+          }
+        };
+        act.append(rp, rm);
+      }
+    }
+  }
+
+  function renderMessages(){
+    const box = $('msgs');
+    if(!st.active){
+      box.innerHTML = '<div class="empty">Select a channel or contact on the left to start chatting.</div>';
+      return;
+    }
+    const key = st.active.kind + ':' + st.active.id;
+    const arr = st.messages[key] || [];
+    if(!arr.length){
+      box.innerHTML = '<div class="empty">No messages yet.</div>';
+      return;
+    }
+    box.innerHTML = arr.map(m => {
+      const meta = [];
+      if(m.snr !== null && m.snr !== undefined) meta.push(`SNR ${m.snr.toFixed(1)}`);
+      if(m.pathLen !== undefined && m.pathLen !== null){
+        meta.push(m.pathLen === 0xFF ? 'Direct' : (m.pathLen & 63) + 'h');
+      }
+      meta.push(fmtTime(m.ts));
+      if(m.me && st.active.kind === 'ct'){
+        meta.push(m.ack ? `<span class="ack-ok">\u2713\u2713${m.rtt?' '+m.rtt+'ms':''}</span>` : '\u2713');
+      }
+      return `<div class="msg${m.me?' me':''}">${m.sender?`<div class="msg-snd">${esc(m.sender)}</div>`:''}<div>${esc(m.text)}</div><div class="msg-meta">${meta.join(' &middot; ')}</div></div>`;
+    }).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  $('compForm').onsubmit = async e => {
+    e.preventDefault();
+    if(!st.active || !st.connected) return;
+    const text = $('msgIn').value.trim();
+    if(!text) return;
+    const tb = te.encode(text);
+    const maxBytes = st.active.kind === 'ch' ? 140 : 150;
+    if(tb.length > maxBytes){ toast(`Message too long (${tb.length}/${maxBytes} bytes)`); return; }
+    $('msgIn').value = ''; $('byteCnt').textContent = '';
+    const ts = Math.floor(Date.now()/1000);
+
+    try{
+      if(st.active.kind === 'ch'){
+        const f = new Uint8Array(7 + tb.length);
+        f[0] = C.SEND_CH_TXT; f[1] = 0; f[2] = st.active.id;
+        putU32(f, 3, ts); f.set(tb, 7);
+        const r = await sendCmd(f, [R.OK, R.ERR]);
+        if(r[0] === R.OK){
+          addMsg('ch:'+st.active.id, {me:true, sender:st.nodeName, text, ts});
+        } else toast('Failed to send channel message');
+      } else {
+        const f = new Uint8Array(13 + tb.length);
+        f[0] = C.SEND_TXT; f[1] = 0; f[2] = 0;
+        putU32(f, 3, ts); f.set(fromHex(st.active.id), 7); f.set(tb, 13);
+        const r = await sendCmd(f, [R.SENT, R.ERR]);
+        if(r[0] === R.SENT && r.length >= 10){
+          const ack = u32le(r, 2);
+          const msgObj = {me:true, text, ts, ack:false};
+          if(ack) st.pendingAck.set(ack, msgObj);
+          addMsg('ct:'+st.active.id, msgObj);
+        } else toast('Failed to send message');
+      }
+    }catch(err){
+      toast('Send failed: ' + err.message);
+    }
+  };
+
+  $('msgIn').oninput = () => {
+    const n = te.encode($('msgIn').value).length;
+    $('byteCnt').textContent = n ? n + 'B' : '';
+  };
+
+  $('tabCh').onclick = () => { st.tab='ch'; $('tabCh').classList.add('act'); $('tabCt').classList.remove('act'); renderList(); };
+  $('tabCt').onclick = () => { st.tab='ct'; $('tabCt').classList.add('act'); $('tabCh').classList.remove('act'); renderList(); };
+  $('search').oninput = renderList;
+  $('menuBtn').onclick = () => $('sidebar').classList.toggle('open');
+
+  $('syncBtn').onclick = async () => {
+    if(!st.connected) return;
+    toast('Syncing...');
+    await refreshBattery();
+    await refreshChannels();
+    await refreshContacts();
+    await syncMessages();
+    toast('Synced');
+  };
+
+  $('advBtn').onclick = async () => {
+    if(!st.connected) return;
+    const r = await sendCmd(new Uint8Array([C.SEND_ADVERT, 1]), [R.OK, R.ERR]);
+    toast(r[0]===R.OK ? 'Flood advert sent' : 'Advert failed');
+  };
+
+  // Add Channel modal
+  function updateHashKey(){
+    const name = $('chNameIn').value.trim();
+    if(name.startsWith('#') && name.length > 1){
+      $('chKeyIn').value = toHex(sha256(te.encode(name)).subarray(0, 16));
+      $('chKeyIn').readOnly = true;
+    } else {
+      $('chKeyIn').readOnly = false;
+    }
+  }
+  $('chNameIn').oninput = updateHashKey;
+  $('randKeyBtn').onclick = () => {
+    const b = new Uint8Array(16);
+    for(let i=0;i<16;i++) b[i] = Math.floor(Math.random()*256);
+    $('chKeyIn').readOnly = false;
+    $('chKeyIn').value = toHex(b);
+  };
+  $('addChBtn').onclick = () => {
+    $('chNameIn').value = ''; $('chKeyIn').value = ''; $('chKeyIn').readOnly = false;
+    $('chModal').classList.add('open');
+    $('chNameIn').focus();
+  };
+  $('chCancel').onclick = () => $('chModal').classList.remove('open');
+  $('chSave').onclick = async () => {
+    const name = $('chNameIn').value.trim();
+    const keyHex = $('chKeyIn').value.trim().toLowerCase();
+    if(!name){ toast('Enter a channel name'); return; }
+    if(!/^[0-9a-f]{32}$/.test(keyHex)){ toast('Key must be 32 hex chars'); return; }
+    // Find existing slot with same name or first free slot > 0
+    let slot = -1;
+    for(const ch of st.channels.values()) if(ch.name === name){ slot = ch.idx; break; }
+    if(slot < 0){
+      for(let i=1;i<st.maxChannels;i++) if(!st.channels.has(i)){ slot = i; break; }
+    }
+    if(slot < 0){ toast('All channel slots are full'); return; }
+    const f = new Uint8Array(50);
+    f[0] = C.SET_CHANNEL; f[1] = slot;
+    f.set(te.encode(name).subarray(0, 31), 2);
+    f.set(fromHex(keyHex), 34);
+    const r = await sendCmd(f, [R.OK, R.ERR]);
+    if(r[0] === R.OK){
+      $('chModal').classList.remove('open');
+      await refreshChannels();
+      selectChat('ch', slot);
+      toast(`Saved channel ${name}`);
+    } else toast('Failed to save channel');
+  };
+
+  setInterval(() => { if(st.connected) refreshBattery(); }, 60000);
+  connect();
+})();
+</script>
+</body>
+</html>

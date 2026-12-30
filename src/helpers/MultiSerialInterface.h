@@ -3,8 +3,8 @@
 #include "BaseSerialInterface.h"
 
 #ifndef MAX_INTERFACES
-  // ble, usb, wifi, ethernet
-  #define MAX_INTERFACES 4
+  // ble, usb, wifi, websocket, ethernet
+  #define MAX_INTERFACES 5
 #endif
 
 enum class InterfaceType : uint8_t {
@@ -12,6 +12,7 @@ enum class InterfaceType : uint8_t {
   Bluetooth,
   USB,
   WiFi,
+  WebSocket,
   Ethernet,
   HardwareSerial
 };
@@ -26,6 +27,15 @@ private:
 
   bool _enabled = false;
   RegisteredInterface _interfaces[MAX_INTERFACES] = {};
+  BaseSerialInterface* _last_rx_iface = nullptr;
+  BaseSerialInterface* _contacts_iface = nullptr;
+  int _poll_idx = 0;
+
+  static constexpr uint8_t FRAME_CODE_CONTACTS_START  = 2;
+  static constexpr uint8_t FRAME_CODE_CONTACT         = 3;
+  static constexpr uint8_t FRAME_CODE_END_OF_CONTACTS = 4;
+  static constexpr uint8_t FRAME_CODE_SELF_INFO       = 5;
+  static constexpr uint8_t FRAME_CODE_PUSH_MIN        = 0x80;
 
 public:
   bool addInterface(InterfaceType type, BaseSerialInterface* iface) {
@@ -56,6 +66,8 @@ public:
     // find and remove interface
     for(int i = 0; i < MAX_INTERFACES; i++){
       if(_interfaces[i].instance == iface){
+        if(_last_rx_iface == iface) _last_rx_iface = nullptr;
+        if(_contacts_iface == iface) _contacts_iface = nullptr;
         _interfaces[i] = {};
         return true;
       }
@@ -66,7 +78,7 @@ public:
   }
 
   void enableBluetooth() {
-    for(auto iface : _interfaces){
+    for(auto& iface : _interfaces){
       if(iface.instance && iface.type == InterfaceType::Bluetooth){
         iface.instance->enable();
       }
@@ -74,15 +86,17 @@ public:
   }
 
   void disableBluetooth() {
-    for(auto iface : _interfaces){
+    for(auto& iface : _interfaces){
       if(iface.instance && iface.type == InterfaceType::Bluetooth){
         iface.instance->disable();
+        if(_last_rx_iface == iface.instance) _last_rx_iface = nullptr;
+        if(_contacts_iface == iface.instance) _contacts_iface = nullptr;
       }
     }
   }
 
   bool isBluetoothEnabled() {
-    for(auto iface : _interfaces){
+    for(auto& iface : _interfaces){
       if(iface.instance && iface.type == InterfaceType::Bluetooth){
         return iface.instance->isEnabled();
       }
@@ -93,7 +107,7 @@ public:
   // enable all interfaces
   void enable() override {
     _enabled = true;
-    for(auto iface : _interfaces){
+    for(auto& iface : _interfaces){
       if(iface.instance){
         iface.instance->enable();
       }
@@ -103,7 +117,9 @@ public:
   // disable all interfaces
   void disable() override {
     _enabled = false;
-    for(auto iface : _interfaces){
+    _last_rx_iface = nullptr;
+    _contacts_iface = nullptr;
+    for(auto& iface : _interfaces){
       if(iface.instance){
         iface.instance->disable();
       }
@@ -121,8 +137,8 @@ public:
     }
     
     // check if any interface is connected
-    for(auto iface : _interfaces){
-      if(iface.instance && iface.instance->isConnected()) {
+    for(const auto& iface : _interfaces){
+      if(iface.instance && iface.instance->isEnabled() && iface.instance->isConnected()) {
         return true;
       }
     }
@@ -133,7 +149,7 @@ public:
 
   // loop all interfaces
   void loop() override {
-    for(auto iface : _interfaces){
+    for(auto& iface : _interfaces){
       if(iface.instance){
         iface.instance->loop();
       }
@@ -146,9 +162,14 @@ public:
       return false;
     }
 
-    // check if any interface is busy
-    for(auto iface : _interfaces){
-      if(iface.instance && iface.instance->isEnabled() && iface.instance->isWriteBusy()){
+    // when streaming a contact list, pace according to the requesting interface only
+    if(_contacts_iface != nullptr){
+      return _contacts_iface->isEnabled() && _contacts_iface->isConnected() && _contacts_iface->isWriteBusy();
+    }
+
+    // check if any connected interface is busy
+    for(const auto& iface : _interfaces){
+      if(iface.instance && iface.instance->isEnabled() && iface.instance->isConnected() && iface.instance->isWriteBusy()){
         return true;
       }
     }
@@ -163,18 +184,43 @@ public:
       return 0;
     }
 
-    // write frame to all enabled interfaces
-    bool allSuccessful = true;
-    for(auto iface : _interfaces){
-      if(iface.instance && iface.instance->isEnabled()){
-        if(iface.instance->writeFrame(src, len) != len){
-          allSuccessful = false;
+    uint8_t code = src[0];
+    if(code < FRAME_CODE_PUSH_MIN){
+      BaseSerialInterface* target = nullptr;
+      if(code == FRAME_CODE_CONTACTS_START){
+        _contacts_iface = _last_rx_iface;
+        target = _last_rx_iface;
+      } else if(code == FRAME_CODE_CONTACT && _contacts_iface != nullptr){
+        target = _contacts_iface;
+      } else if(code == FRAME_CODE_END_OF_CONTACTS && _contacts_iface != nullptr){
+        target = _contacts_iface;
+        _contacts_iface = nullptr;
+      } else {
+        if(code == FRAME_CODE_SELF_INFO){
+          _contacts_iface = nullptr;
+        }
+        target = _last_rx_iface;
+      }
+
+      if(target != nullptr){
+        if(target->isEnabled() && target->isConnected()){
+          return target->writeFrame(src, len);
+        }
+        return 0;
+      }
+    }
+
+    // broadcast push frames (>= 0x80) and fallback writes to all enabled & connected interfaces
+    size_t written = 0;
+    for(auto& iface : _interfaces){
+      if(iface.instance && iface.instance->isEnabled() && iface.instance->isConnected()){
+        if(iface.instance->writeFrame(src, len) == len){
+          written = len;
         }
       }
     }
 
-    // report success if all writes completed successfully
-    return allSuccessful ? len : 0; 
+    return written;
   }
 
   size_t checkRecvFrame(uint8_t dest[]) override {
@@ -183,11 +229,15 @@ public:
       return 0;
     }
 
-    // try to read a frame from any enabled interface
-    for(auto iface : _interfaces){
+    // round-robin poll across all enabled interfaces to avoid starving later slots
+    for(int n = 0; n < MAX_INTERFACES; n++){
+      int idx = (_poll_idx + n) % MAX_INTERFACES;
+      auto& iface = _interfaces[idx];
       if(iface.instance && iface.instance->isEnabled()){
         size_t frameSize = iface.instance->checkRecvFrame(dest);
         if(frameSize > 0){
+          _last_rx_iface = iface.instance;
+          _poll_idx = (idx + 1) % MAX_INTERFACES;
           return frameSize; 
         }
       }

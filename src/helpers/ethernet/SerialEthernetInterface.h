@@ -63,7 +63,7 @@ class SerialEthernetInterface : public BaseSerialInterface {
 };
 
 
-#if ETHERNET_DEBUG_LOGGING && ARDUINO
+#if ETHERNET_DEBUG_LOGGING && ARDUINO && !defined(ENABLE_USB_INTERFACE)
   #include <Arduino.h>
   #define ETHERNET_DEBUG_PRINT(F, ...) Serial.printf("ETH: " F, ##__VA_ARGS__)
   #define ETHERNET_DEBUG_PRINTLN(F, ...) Serial.printf("ETH: " F "\n", ##__VA_ARGS__)

@@ -236,6 +236,10 @@ public:
         return _driver->isHardwareEnabled();
     }
 
+    void setBusyHook(void (*hook)()) override {
+        _driver->setBusyHook(hook);
+    }
+
     bool detect(uint32_t timeout_ms) override {
         return _driver->detect(timeout_ms);
     }

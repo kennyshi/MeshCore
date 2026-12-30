@@ -62,6 +62,7 @@ public:
     virtual void sendSentence(const char * sentence);
     virtual bool waitFor(const char* prefix, uint32_t timeout_ms) { return false; }
     virtual void drain() { }
+    virtual void setBusyHook(void (*hook)()) { (void)hook; }
     virtual bool detect(uint32_t timeout_ms) { return false; }
     virtual bool keepEnabledAfterDetection() const { return false; }
     // Power on, detect, then leave the GPS on or off as the board wants.

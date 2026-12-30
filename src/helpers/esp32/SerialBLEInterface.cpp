@@ -51,6 +51,12 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   pRxCharacteristic->setCallbacks(this);
 
   pServer->getAdvertising()->addServiceUUID(SERVICE_UUID);
+#ifdef ENABLE_WIFI_INTERFACE
+  // Use a 100-150ms advertising interval (units of 0.625ms) so BLE stays responsive
+  // without starving WiFi beacons/TCP on the shared 2.4 GHz radio.
+  pServer->getAdvertising()->setMinInterval(160);
+  pServer->getAdvertising()->setMaxInterval(240);
+#endif
 }
 
 // -------- BLESecurityCallbacks methods
@@ -189,10 +195,12 @@ size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
 #define  BLE_WRITE_MIN_INTERVAL   60
 
 bool SerialBLEInterface::isWriteBusy() const {
-  return millis() < _last_write + BLE_WRITE_MIN_INTERVAL;   // still too soon to start another write?
+  return deviceConnected && (millis() < _last_write + BLE_WRITE_MIN_INTERVAL);   // still too soon to start another write?
 }
 
-size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
+void SerialBLEInterface::serviceTxAndState() {
+  if (!_isEnabled) return;
+
   if (send_queue_len > 0   // first, check send queue
     && millis() >= _last_write + BLE_WRITE_MIN_INTERVAL    // space the writes apart
   ) {
@@ -206,13 +214,6 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     for (int i = 0; i < send_queue_len; i++) {   // delete top item from queue
       send_queue[i] = send_queue[i + 1];
     }
-  }
-
-  Frame frame;
-  if (xQueueReceive(recv_queue, &frame, 0) == pdTRUE) {
-    memcpy(dest, frame.buf, frame.len);
-    BLE_DEBUG_PRINTLN("readBytes: sz=%d, hdr=%d", (uint32_t) frame.len, (uint32_t) dest[0]);
-    return frame.len;
   }
 
   if (deviceConnected != oldDeviceConnected) {
@@ -243,6 +244,22 @@ size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
     }
     adv_restart_time = 0;
   }
+}
+
+void SerialBLEInterface::loop() {
+  serviceTxAndState();
+}
+
+size_t SerialBLEInterface::checkRecvFrame(uint8_t dest[]) {
+  serviceTxAndState();
+
+  Frame frame;
+  if (xQueueReceive(recv_queue, &frame, 0) == pdTRUE) {
+    memcpy(dest, frame.buf, frame.len);
+    BLE_DEBUG_PRINTLN("readBytes: sz=%d, hdr=%d", (uint32_t) frame.len, (uint32_t) dest[0]);
+    return frame.len;
+  }
+
   return 0;
 }
 

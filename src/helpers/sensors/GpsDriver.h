@@ -14,5 +14,6 @@ public:
     virtual bool isHardwareEnabled() const { return true; }
     // Returns true when the switch explicitly enables GPS in software.
     virtual bool pollGpsSwitch() { return false; }
+    virtual void setBusyHook(void (*hook)()) { (void)hook; }
     virtual bool detect(uint32_t timeout_ms) = 0;
 };

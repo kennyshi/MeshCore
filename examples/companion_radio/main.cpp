@@ -2,6 +2,18 @@
 #include <Mesh.h>
 #include "MyMesh.h"
 
+#if defined(ENABLE_WIFI_INTERFACE) && defined(ESP32)
+#include <lwip/sockets.h>
+#include <lwip/icmp.h>
+#include <lwip/inet_chksum.h>
+#include <lwip/tcpip.h>
+#include <lwip/netif.h>
+#include <lwip/etharp.h>
+#if defined(BLE_PIN_CODE)
+#include <esp_coexist.h>
+#endif
+#endif
+
 #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
 #define HAS_ESP_MDNS
 #include <ESPmDNS.h>
@@ -67,6 +79,10 @@ MultiSerialInterface interface_manager;
   #else
     #error "SerialWifiInterface is not defined for this platform"
   #endif
+  #if defined(ENABLE_WEB_INTERFACE) && defined(ESP32)
+    #include <helpers/wifi/SerialWebSocketInterface.h>
+    SerialWebSocketInterface web_interface;
+  #endif
 #endif
 
 // include usb interface
@@ -124,16 +140,153 @@ void halt() {
 
 /* WIFI RECONNECT TRACKERS */
 #ifdef ENABLE_WIFI_INTERFACE
-  bool wifi_needs_reconnect = false;
+  volatile bool wifi_needs_reconnect = false;
+  volatile bool wifi_disconnect_pending = false;
   unsigned long last_wifi_reconnect_attempt = 0;
   char wifi_ssid[33] = WIFI_SSID;   // replaced by stored prefs at boot, if set
   char wifi_pwd[64] = WIFI_PWD;
   bool wifi_was_connected = false;
   bool wifi_enabled = false;   // set at boot from prefs; false also when the effective SSID is blank
+#if defined(ESP32)
+  #ifndef WIFI_KEEPALIVE_INTERVAL
+    #define WIFI_KEEPALIVE_INTERVAL 10000
+  #endif
+  #ifndef WIFI_MAX_MISSED_PINGS
+    #define WIFI_MAX_MISSED_PINGS 3
+  #endif
+  static int wifi_ping_sock = -1;
+  static uint16_t wifi_ping_seq = 0;
+  static uint8_t wifi_missed_pings = 0;
+  static bool wifi_ping_awaiting_reply = false;
+  static unsigned long last_wifi_keepalive = 0;
+
+  static void wifiClosePingSocket() {
+    if (wifi_ping_sock >= 0) {
+      lwip_close(wifi_ping_sock);
+      wifi_ping_sock = -1;
+    }
+    wifi_missed_pings = 0;
+    wifi_ping_awaiting_reply = false;
+  }
+
+  static void wifiGratuitousArpCb(void* arg) {
+    (void)arg;
+    if (netif_default != nullptr && netif_is_up(netif_default)) {
+      etharp_gratuitous(netif_default);
+    }
+  }
+
+  static void wifiConfigureSta() {
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(false);  // managed by a single clean reconnect loop below
+  #if defined(BLE_PIN_CODE)
+    // ESP32 WiFi + BLE share the 2.4 GHz radio; modem sleep is required by ESP-IDF coex
+    WiFi.setSleep(WIFI_PS_MIN_MODEM);
+    esp_coex_preference_set(ESP_COEX_PREFER_WIFI);
+  #else
+    WiFi.setSleep(false);
+  #endif
+  }
+
+  static void wifiPollKeepalive() {
+    if (WiFi.status() != WL_CONNECTED) {
+      wifiClosePingSocket();
+      return;
+    }
+
+    if (wifi_ping_sock < 0) {
+      int s = lwip_socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+      if (s >= 0) {
+        int flags = lwip_fcntl(s, F_GETFL, 0);
+        lwip_fcntl(s, F_SETFL, flags | O_NONBLOCK);
+        wifi_ping_sock = s;
+      }
+      last_wifi_keepalive = millis();
+      wifi_missed_pings = 0;
+      wifi_ping_awaiting_reply = false;
+      return;
+    }
+
+    // Drain any non-blocking ICMP echo replies from the gateway
+    uint8_t rx_buf[64];
+    struct sockaddr_in from;
+    socklen_t from_len = sizeof(from);
+    while (true) {
+      int n = lwip_recvfrom(wifi_ping_sock, rx_buf, sizeof(rx_buf), 0,
+                            (struct sockaddr*)&from, &from_len);
+      if (n <= 0) break;
+      if (n >= 28) {
+        uint8_t ihl = (rx_buf[0] & 0x0F) * 4;
+        if (n >= ihl + (int)sizeof(struct icmp_echo_hdr)) {
+          struct icmp_echo_hdr* hdr = (struct icmp_echo_hdr*)(rx_buf + ihl);
+          if (hdr->type == ICMP_ER && hdr->id == lwip_htons(0x4D43)) {
+            wifi_missed_pings = 0;
+            wifi_ping_awaiting_reply = false;
+          }
+        }
+      }
+    }
+
+    unsigned long now = millis();
+    if (now - last_wifi_keepalive < WIFI_KEEPALIVE_INTERVAL) return;
+    last_wifi_keepalive = now;
+
+    if (wifi_ping_awaiting_reply) {
+      wifi_missed_pings++;
+      WIFI_DEBUG_PRINTLN("Gateway ping missed (%u/%u)", wifi_missed_pings, WIFI_MAX_MISSED_PINGS);
+      if (wifi_missed_pings >= WIFI_MAX_MISSED_PINGS) {
+        WIFI_DEBUG_PRINTLN("Zombie WiFi detected! Resetting STA driver...");
+        wifiClosePingSocket();
+        wifi_interface.disconnectClient();
+      #if defined(ENABLE_WEB_INTERFACE)
+        web_interface.disconnectClient();
+      #endif
+        WiFi.disconnect(true);   // full STA stop to clear wedged PHY/coex state
+        wifi_needs_reconnect = true;
+        last_wifi_reconnect_attempt = now - WIFI_RETRY_INTERVAL + 1000;
+        return;
+      }
+    }
+
+    // Keep router & LAN ARP caches fresh so sleeping STA stays reachable
+    tcpip_callback(wifiGratuitousArpCb, nullptr);
+
+    IPAddress gw = WiFi.gatewayIP();
+    if ((uint32_t)gw != 0) {
+      struct icmp_echo_hdr req;
+      memset(&req, 0, sizeof(req));
+      ICMPH_TYPE_SET(&req, ICMP_ECHO);
+      ICMPH_CODE_SET(&req, 0);
+      req.id = lwip_htons(0x4D43);
+      req.seqno = lwip_htons(++wifi_ping_seq);
+      req.chksum = inet_chksum(&req, sizeof(req));
+
+      struct sockaddr_in dst;
+      memset(&dst, 0, sizeof(dst));
+      dst.sin_family = AF_INET;
+      dst.sin_addr.s_addr = (uint32_t)gw;
+      lwip_sendto(wifi_ping_sock, &req, sizeof(req), 0,
+                  (struct sockaddr*)&dst, sizeof(dst));
+      wifi_ping_awaiting_reply = true;
+    }
+  }
+#endif
 #endif
 
 #if defined(DISPLAY_CLASS) && defined(EINK_REFRESH_LOOP)
 static void loopDuringDisplayRefresh();
+#endif
+
+#if ENV_INCLUDE_GPS == 1
+static void loopDuringSensorInit() {
+  static bool active = false;
+  if (active) return;
+  active = true;
+  the_mesh.loop();
+  interface_manager.loop();
+  active = false;
+}
 #endif
 
 void setup() {
@@ -232,16 +385,22 @@ void setup() {
   if (wifi_enabled && wifi_ssid[0]) {
 #if defined(ESP32)
     board.setInhibitSleep(true);   // prevent sleep when WiFi is active
-    WiFi.setAutoReconnect(true);
+    wifiConfigureSta();
 
     WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info){
         if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
             WIFI_DEBUG_PRINTLN("WiFi disconnected (reason=%s). Flagging for reconnect...",
               WiFi.disconnectReasonName((wifi_err_reason_t)info.wifi_sta_disconnected.reason));
             wifi_needs_reconnect = true;
+            wifi_disconnect_pending = true;
+        } else if (event == ARDUINO_EVENT_WIFI_STA_LOST_IP) {
+            WIFI_DEBUG_PRINTLN("WiFi lost IP. Flagging for reconnect...");
+            wifi_needs_reconnect = true;
+            wifi_disconnect_pending = true;
         } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
             WIFI_DEBUG_PRINTLN("WiFi connected successfully!");
             wifi_needs_reconnect = false;
+            wifi_disconnect_pending = false;
         }
     });
 #endif
@@ -256,9 +415,14 @@ void setup() {
     last_wifi_reconnect_attempt = millis();   // let DHCP finish before the poll can retry
 #else
     WiFi.begin(wifi_ssid, wifi_pwd);
+    last_wifi_reconnect_attempt = millis();   // give initial association + DHCP a full window
 #endif
     wifi_interface.begin(TCP_PORT);
     interface_manager.addInterface(InterfaceType::WiFi, &wifi_interface);
+  #if defined(ENABLE_WEB_INTERFACE) && defined(ESP32)
+    web_interface.begin(WEB_SERVER_PORT);
+    interface_manager.addInterface(InterfaceType::WebSocket, &web_interface);
+  #endif
   } else {
     WIFI_DEBUG_PRINTLN("wifi disabled");
   }
@@ -266,7 +430,17 @@ void setup() {
 
 // add usb interface
 #if defined(ENABLE_USB_INTERFACE)
-  usb_serial_interface.begin(Serial);
+  #if defined(BLE_PIN_CODE) || defined(ENABLE_WIFI_INTERFACE) || defined(ETHERNET_ENABLED)
+    // When USB coexists with other transports, require a valid companion frame before
+    // reporting USB connected so idle USB does not mask BLE PIN display or receive frame spam.
+    #if defined(NRF52_PLATFORM) || defined(RP2040_PLATFORM) || (defined(ESP32) && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT)
+      usb_serial_interface.begin(Serial, false, []() -> bool { return (bool)Serial; });
+    #else
+      usb_serial_interface.begin(Serial, false);
+    #endif
+  #else
+    usb_serial_interface.begin(Serial);
+  #endif
   interface_manager.addInterface(InterfaceType::USB, &usb_serial_interface);
 #endif
 
@@ -277,32 +451,37 @@ void setup() {
 #endif
 
 #ifdef HAS_ESP_MDNS
-  const char* nodeName = the_mesh.getNodeName();
+  if (wifi_enabled && wifi_ssid[0]) {
+    const char* nodeName = the_mesh.getNodeName();
 
-  // "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
-  char mdnsName[64];
-  const size_t prefixLen = snprintf(mdnsName, sizeof(mdnsName), "meshcore_");
-  size_t pos = prefixLen;
-  for (size_t i = 0; nodeName[i] != '\0' && pos < sizeof(mdnsName) - 1; ++i) {
-    const char c = nodeName[i];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '_') {
-      mdnsName[pos++] = c;
+    // "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
+    char mdnsName[64];
+    const size_t prefixLen = snprintf(mdnsName, sizeof(mdnsName), "meshcore_");
+    size_t pos = prefixLen;
+    for (size_t i = 0; nodeName[i] != '\0' && pos < sizeof(mdnsName) - 1; ++i) {
+      const char c = nodeName[i];
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '-' || c == '_') {
+        mdnsName[pos++] = c;
+      }
     }
-  }
-  mdnsName[pos] = '\0';
+    mdnsName[pos] = '\0';
 
-  if (!MDNS.begin(mdnsName)) {
-    WIFI_DEBUG_PRINTLN("mDNS failed to start!");
-  } else {
-    MDNS.addService("meshcore", "tcp", TCP_PORT);
-    MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
-    MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
-    char protocol[12];
-    snprintf(protocol, sizeof(protocol), "%d", (int)FIRMWARE_VER_CODE);
-    MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
-    MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
-    MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+    if (!MDNS.begin(mdnsName)) {
+      WIFI_DEBUG_PRINTLN("mDNS failed to start!");
+    } else {
+      MDNS.addService("meshcore", "tcp", TCP_PORT);
+      MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
+      MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
+      char protocol[12];
+      snprintf(protocol, sizeof(protocol), "%d", (int)FIRMWARE_VER_CODE);
+      MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
+      MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
+      MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+  #if defined(ENABLE_WEB_INTERFACE) && defined(ESP32)
+      MDNS.addService("http", "tcp", WEB_SERVER_PORT);
+  #endif
+    }
   }
 #endif
 
@@ -315,9 +494,17 @@ void setup() {
 #endif
 
   the_mesh.startInterface(interface_manager);
+#if ENV_INCLUDE_GPS == 1
+  if (sensors.getLocationProvider() != NULL) {
+    sensors.getLocationProvider()->setBusyHook(loopDuringSensorInit);
+  }
+#endif
   sensors.begin();
 
 #if ENV_INCLUDE_GPS == 1
+  if (sensors.getLocationProvider() != NULL) {
+    sensors.getLocationProvider()->setBusyHook(NULL);
+  }
   the_mesh.applyGpsPrefs();
 #endif
 
@@ -370,7 +557,18 @@ void loop() {
   }
 
 #ifdef ENABLE_WIFI_INTERFACE
-  if (wifi_enabled) {
+  if (wifi_enabled && wifi_ssid[0]) {
+    if (wifi_disconnect_pending) {
+      wifi_disconnect_pending = false;
+      wifi_interface.disconnectClient();
+    #if defined(ENABLE_WEB_INTERFACE) && defined(ESP32)
+      web_interface.disconnectClient();
+    #endif
+    #if defined(ESP32)
+      wifiClosePingSocket();
+    #endif
+    }
+
     // RP2040 has no WiFi event callbacks, so poll the link state instead
   #if defined(RP2040_PLATFORM)
       wifi_needs_reconnect = (WiFi.status() != WL_CONNECTED);
@@ -382,20 +580,27 @@ void loop() {
           WIFI_DEBUG_PRINTLN("link lost");
         }
       }
+  #else
+      // Keep ARP/AP table fresh and detect zombie WL_CONNECTED links on ESP32
+      wifiPollKeepalive();
+      if (WiFi.status() != WL_CONNECTED) {
+        wifi_needs_reconnect = true;
+      }
   #endif
 
     // Safely attempt to reconnect if flagged. On RP2040 each attempt blocks the mesh loop
     // for up to WIFI_RETRY_TIMEOUT, so retry less often and cap how long a join may stall.
-    if (wifi_needs_reconnect && (millis() - last_wifi_reconnect_attempt > WIFI_RETRY_INTERVAL)) {
-      WIFI_DEBUG_PRINTLN("Attempting manual WiFi reconnect to %s (status %d)...", wifi_ssid, WiFi.status());
+    if (wifi_needs_reconnect && (millis() - last_wifi_reconnect_attempt >= WIFI_RETRY_INTERVAL)) {
+      WIFI_DEBUG_PRINTLN("Attempting WiFi reconnect to %s (status %d)...", wifi_ssid, WiFi.status());
+      last_wifi_reconnect_attempt = millis();
     #if defined(RP2040_PLATFORM)
         WiFi.setTimeout(WIFI_RETRY_TIMEOUT);
         WiFi.beginNoBlock(wifi_ssid, wifi_pwd);   // no reconnect() on this platform
     #else
-        WiFi.disconnect();
-        WiFi.reconnect();
+        // Re-apply STA + coex config (needed after full STA reset) and re-initiate connect.
+        wifiConfigureSta();
+        WiFi.begin(wifi_ssid, wifi_pwd);
     #endif
-      last_wifi_reconnect_attempt = millis();
     }
   }
 #endif

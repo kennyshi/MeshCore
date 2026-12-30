@@ -108,6 +108,7 @@ class NmeaGpsDriver : public GpsDriver {
     int _hardwareEnablePin = -1;
     int _hardwareEnableActive = HIGH;
     bool _started = false;
+    void (*_busyHook)() = nullptr;
 #if !GPS_SWITCH_IS_HARDWARE
     bool _requestedOn = false;
     bool _switchStateKnown = false;
@@ -304,13 +305,24 @@ public:
 #endif
     }
 
+    void setBusyHook(void (*hook)()) override {
+        _busyHook = hook;
+    }
+
     bool detect(uint32_t timeout_ms) override {
         bool found = available() > 0;
 
         const uint32_t deadline = millis() + timeout_ms;
         while (!found && (int32_t)(millis() - deadline) < 0) {
             found = available() > 0;
-            if (!found) delay(10);
+            if (!found) {
+                if (_busyHook) {
+                    _busyHook();
+                    delay(1);
+                } else {
+                    delay(10);
+                }
+            }
         }
         // only on a real detection (timeout > 0), not on the quick "still active?" polls
         if (found && timeout_ms > 0 && _probeCount > 0 && _started && _hardwareSerial != nullptr) {

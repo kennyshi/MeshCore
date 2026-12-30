@@ -2205,7 +2205,15 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     return true;
   }
   if (strcmp(command, "get wifi.status") == 0) {
+  #if defined(ESP32)
+    if (WiFi.status() == WL_CONNECTED) {
+      sprintf(reply, "> connected (rssi=%d, heap=%uKB)", WiFi.RSSI(), (unsigned)(ESP.getFreeHeap() / 1024));
+    } else {
+      sprintf(reply, "> disconnected (heap=%uKB)", (unsigned)(ESP.getFreeHeap() / 1024));
+    }
+  #else
     strcpy(reply, WiFi.status() == WL_CONNECTED ? "> connected" : "> disconnected");
+  #endif
     return true;
   }
   if (strcmp(command, "get wifi.ip") == 0) {
